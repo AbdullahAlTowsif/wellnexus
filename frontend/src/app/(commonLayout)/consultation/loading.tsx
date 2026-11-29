@@ -1,4 +1,5 @@
+import { LoadingScreen } from "@/components/shared/LoadingScreen";
+
 export default function ConsultationLoading() {
-    // Or a custom loading skeleton component
-    return <p>Loading Consultation...</p>;
+    return <LoadingScreen />
 }

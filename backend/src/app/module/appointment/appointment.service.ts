@@ -94,7 +94,7 @@ const bookAppointment = async (payload: IBookAppointmentPayload, user: IRequestU
                 paymentId: paymentData.id,
             },
 
-            success_url: `${envVars.FRONTEND_URL}/dashboard/payment/payment-success`,
+            success_url: `${envVars.FRONTEND_URL}/dashboard/my-appointments?status=payment_success&session_id={CHECKOUT_SESSION_ID}`,
 
             // cancel_url: `${envVars.FRONTEND_URL}/dashboard/payment/payment-failed`,
             cancel_url: `${envVars.FRONTEND_URL}/dashboard/appointments`,
@@ -383,7 +383,7 @@ const initiatePayment = async (appointmentId: string, user: IRequestUser) => {
             paymentId: appointmentData.payment.id,
         },
 
-        success_url: `${envVars.FRONTEND_URL}/dashboard/payment/payment-success?appointment_id=${appointmentData.id}&payment_id=${appointmentData.payment.id}`,
+        success_url: `${envVars.FRONTEND_URL}/dashboard/my-appointments?status=payment_success&session_id={CHECKOUT_SESSION_ID}`,
 
         // cancel_url: `${envVars.FRONTEND_URL}/dashboard/payment/payment-failed`,
         cancel_url: `${envVars.FRONTEND_URL}/dashboard/appointments?error=payment_cancelled`,
@@ -393,6 +393,72 @@ const initiatePayment = async (appointmentId: string, user: IRequestUser) => {
         paymentUrl: session.url,
     }
 }
+
+const confirmPayment = async (sessionId: string, user: IRequestUser) => {
+    const session = await stripe.checkout.sessions.retrieve(sessionId);
+
+    if (session.status !== "complete" || session.payment_status !== "paid") {
+        throw new AppError(status.BAD_REQUEST, "Payment has not been completed");
+    }
+
+    const appointmentId = session.metadata?.appointmentId;
+    const paymentId = session.metadata?.paymentId;
+
+    if (!appointmentId || !paymentId) {
+        throw new AppError(status.BAD_REQUEST, "Checkout session is missing appointment metadata");
+    }
+
+    const patientData = await prisma.patient.findUniqueOrThrow({
+        where: {
+            email: user.email,
+        },
+    });
+
+    const appointmentData = await prisma.appointment.findFirst({
+        where: {
+            id: appointmentId,
+            patientId: patientData.id,
+        },
+        include: {
+            payment: true,
+        },
+    });
+
+    if (!appointmentData || appointmentData.payment?.id !== paymentId) {
+        throw new AppError(status.NOT_FOUND, "Appointment payment not found");
+    }
+
+    if (
+        session.currency !== "bdt" ||
+        session.amount_total !== Math.round(appointmentData.payment.amount * 100)
+    ) {
+        throw new AppError(status.BAD_REQUEST, "Checkout session does not match appointment payment");
+    }
+
+    await prisma.$transaction([
+        prisma.appointment.update({
+            where: {
+                id: appointmentData.id,
+            },
+            data: {
+                paymentStatus: PaymentStatus.PAID,
+            },
+        }),
+        prisma.payment.update({
+            where: {
+                id: paymentId,
+            },
+            data: {
+                status: PaymentStatus.PAID,
+            },
+        }),
+    ]);
+
+    return {
+        appointmentId: appointmentData.id,
+        paymentStatus: PaymentStatus.PAID,
+    };
+};
 
 // Removing all unpaid appointments and payments that are not completed within 30 minutes of booking. This function can be called by a cron job or a scheduled task.
 const cancelUnpaidAppointments = async () => {
@@ -455,5 +521,6 @@ export const AppointmentService = {
     getAllAppointments,
     bookAppointmentWithPayLater,
     initiatePayment,
+    confirmPayment,
     cancelUnpaidAppointments,
 }

@@ -21,6 +21,7 @@ async function refreshTokenMiddleware(refreshToken: string): Promise<boolean> {
 export async function proxy(request: NextRequest) {
     try {
         const { pathname } = request.nextUrl; // eg /dashboard, /admin/dashboard, /doctor/dashboard
+        const pathWithQuery = `${pathname}${request.nextUrl.search}`;
         const accessToken = request.cookies.get("accessToken")?.value;
         const refreshToken = request.cookies.get("refreshToken")?.value;
 
@@ -53,6 +54,7 @@ export async function proxy(request: NextRequest) {
                 },
             })
 
+
             try {
                 const refreshed = await refreshTokenMiddleware(refreshToken);
 
@@ -60,25 +62,28 @@ export async function proxy(request: NextRequest) {
                     requestHeaders.set("x-token-refreshed", "1");
                 }
 
-                return NextResponse.next(
-                    {
-                        request: {
-                            headers: requestHeaders
-                        },
-                        headers: response.headers
-                    }
-                )
+                return NextResponse.next({
+                    request: {
+                        headers: requestHeaders
+                    },
+                    headers: response.headers
+                });
             } catch (error) {
                 console.error("Error refreshing token:", error);
-
             }
 
             return response;
         }
 
 
-        // Rule - 1 : User is logged in (has access token) and trying to access auth route -> allow
-        if (isAuth && isValidAccessToken) {
+        // Rule - 1 : Logged-in users should not access auth pages,
+        // except pages that may be mandatory due to account state.
+        if (
+            isAuth &&
+            isValidAccessToken &&
+            pathname !== "/verify-email" &&
+            pathname !== "/reset-password"
+        ) {
             return NextResponse.redirect(new URL(getDefaultDashboardRoute(userRole as UserRole), request.url));
         }
 
@@ -88,7 +93,7 @@ export async function proxy(request: NextRequest) {
             const email = request.nextUrl.searchParams.get("email");
 
             // case - 1 user has needPasswordChange true
-            // no need for case 1 if need password change is handled from change-password page
+            //no need for case 1 if need password change is handled from change-password page
             if (accessToken && email) {
                 const userInfo = await getUserInfo();
 
@@ -100,12 +105,13 @@ export async function proxy(request: NextRequest) {
             }
 
             // Case-2 user coming from forgot password
+
             if (email) {
                 return NextResponse.next();
             }
 
             const loginUrl = new URL("/login", request.url);
-            loginUrl.searchParams.set("redirect", pathname);
+            loginUrl.searchParams.set("redirect", pathWithQuery);
             return NextResponse.redirect(loginUrl);
         }
 
@@ -117,11 +123,12 @@ export async function proxy(request: NextRequest) {
         // Rule - 4 User is Not logged in but trying to access protected route -> redirect to login
         if (!accessToken || !isValidAccessToken) {
             const loginUrl = new URL("/login", request.url);
-            loginUrl.searchParams.set("redirect", pathname);
+            loginUrl.searchParams.set("redirect", pathWithQuery);
             return NextResponse.redirect(loginUrl);
         }
 
         //Rule - Enforcing user to stay in reset password or verify email page if their needPasswordChange or isEmailVerified flags are not satisfied respectively
+
         if (accessToken) {
             const userInfo = await getUserInfo();
 
@@ -137,7 +144,6 @@ export async function proxy(request: NextRequest) {
                     return NextResponse.next();
                 }
 
-                // user has already verified email and trying to access verify email page
                 if (userInfo.emailVerified && pathname === "/verify-email") {
                     return NextResponse.redirect(new URL(getDefaultDashboardRoute(userRole as UserRole), request.url));
                 }
@@ -153,7 +159,6 @@ export async function proxy(request: NextRequest) {
                     return NextResponse.next();
                 }
 
-                // user has already changed password and trying to access reset password page
                 if (!userInfo.needPasswordChange && pathname === "/reset-password") {
                     return NextResponse.redirect(new URL(getDefaultDashboardRoute(userRole as UserRole), request.url));
                 }
@@ -166,6 +171,7 @@ export async function proxy(request: NextRequest) {
         }
 
         //Rule-6 User trying to visit role based protected but doesn't have required role -> redirect to their default dashboard
+
         if (routerOwner === "ADMIN" || routerOwner === "DOCTOR" || routerOwner === "PATIENT") {
             if (routerOwner !== userRole) {
                 return NextResponse.redirect(new URL(getDefaultDashboardRoute(userRole as UserRole), request.url));
@@ -178,7 +184,6 @@ export async function proxy(request: NextRequest) {
         console.error("Error in proxy middleware:", error);
     }
 }
-
 
 export const config = {
     matcher: [

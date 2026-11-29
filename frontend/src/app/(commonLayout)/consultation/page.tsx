@@ -1,20 +1,83 @@
 import DoctorsList from "@/components/modules/Consultation/DoctorsList";
-import { getDoctors } from "@/services/doctor.services";
+import { getAllSpecialties, getDoctors } from "@/services/doctor.services";
+import { getUserInfo } from "@/services/auth.services";
 import { dehydrate, HydrationBoundary, QueryClient } from "@tanstack/react-query";
 
-const ConsultationPage = async () => {
-    const queryClient = new QueryClient();
+const SPECIALTIES_FILTER_KEY = "specialties.specialty.title";
+const APPOINTMENT_FEE_FILTER_KEY = "appointmentFee";
 
+const CONSULTATION_ALLOWED_QUERY_KEYS = new Set([
+    "page",
+    "limit",
+    "sortBy",
+    "sortOrder",
+    "searchTerm",
+    "gender",
+    SPECIALTIES_FILTER_KEY,
+    `${APPOINTMENT_FEE_FILTER_KEY}[gte]`,
+    `${APPOINTMENT_FEE_FILTER_KEY}[lte]`,
+]);
+
+const ConsultationPage = async ({
+    searchParams,
+}: {
+    searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
+}) => {
+    const queryParamsObjects = await searchParams;
+
+    const normalizedQueryParams = new URLSearchParams();
+
+    Object.keys(queryParamsObjects).forEach((key) => {
+        if (!CONSULTATION_ALLOWED_QUERY_KEYS.has(key)) {
+            return;
+        }
+
+        const rawValue = queryParamsObjects[key];
+        if (rawValue === undefined) {
+            return;
+        }
+
+        if (Array.isArray(rawValue)) {
+            rawValue.forEach((value) => {
+                const normalizedValue = value.trim();
+                if (normalizedValue) {
+                    normalizedQueryParams.append(key, normalizedValue);
+                }
+            });
+            return;
+        }
+
+        const normalizedValue = rawValue.trim();
+        if (normalizedValue) {
+            normalizedQueryParams.set(key, normalizedValue);
+        }
+    });
+
+    const queryString = normalizedQueryParams.toString();
+    const currentUser = await getUserInfo();
+
+    const queryClient = new QueryClient();
     // queryClient.prefetchQuery is deprecated, so we use queryClient.query instead. It will prefetch the data and store it in the cache.
     await queryClient.query({
-        queryKey: ["doctors"],
-        queryFn: getDoctors,
+        queryKey: ["doctors", queryString],
+        queryFn: () => getDoctors(queryString),
+        staleTime: 1000 * 60 * 60,
+        gcTime: 1000 * 60 * 60 * 6,
+    });
+
+    await queryClient.query({
+        queryKey: ["specialties"],
+        queryFn: getAllSpecialties,
+        staleTime: 1000 * 60 * 60 * 6,
+        gcTime: 1000 * 60 * 60 * 24,
     });
     return (
-        // Neat! Serialization is now as easy as passing props.
-        // HydrationBoundary is a Client Component, so hydration will happen there.
         <HydrationBoundary state={dehydrate(queryClient)}>
-            <DoctorsList />
+            <DoctorsList
+                initialQueryString={queryString}
+                isAuthenticated={Boolean(currentUser)}
+                viewerRole={currentUser?.role ?? null}
+            />
         </HydrationBoundary>
     );
 }

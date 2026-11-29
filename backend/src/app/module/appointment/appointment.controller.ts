@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
 import status from "http-status";
+import AppError from "../../errorHelpers/AppError";
 import { catchAsync } from "../../shared/catchAsync";
 import { sendResponse } from "../../shared/sendResponse";
 import { AppointmentService } from "./appointment.service";
@@ -89,6 +90,22 @@ const initiatePayment = catchAsync(async (req: Request, res: Response) => {
     });
 });
 
+const confirmPayment = catchAsync(async (req: Request, res: Response) => {
+    const sessionId = req.body?.sessionId;
+
+    if (typeof sessionId !== "string" || !sessionId) {
+        throw new AppError(status.BAD_REQUEST, "A Stripe checkout session ID is required");
+    }
+
+    const result = await AppointmentService.confirmPayment(sessionId, req.user);
+    sendResponse(res, {
+        success: true,
+        httpStatusCode: status.OK,
+        message: "Appointment payment confirmed successfully",
+        data: result,
+    });
+});
+
 export const AppointmentController = {
     bookAppointment,
     getMyAppointments,
@@ -97,4 +114,5 @@ export const AppointmentController = {
     getAllAppointments,
     bookAppointmentWithPayLater,
     initiatePayment,
+    confirmPayment,
 }

@@ -12,5 +12,6 @@ router.get("/my-appointment/:id", checkAuth(Role.PATIENT, Role.DOCTOR), Appointm
 router.get("/all-appointments", checkAuth(Role.ADMIN, Role.SUPER_ADMIN), AppointmentController.getAllAppointments);
 router.post("/book-appointment-with-pay-later", checkAuth(Role.PATIENT), AppointmentController.bookAppointmentWithPayLater);
 router.post("/initiate-payment/:id", checkAuth(Role.PATIENT), AppointmentController.initiatePayment);
+router.post("/confirm-payment", checkAuth(Role.PATIENT), AppointmentController.confirmPayment);
 
 export const AppointmentRoutes = router;
